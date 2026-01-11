@@ -1,0 +1,113 @@
+sudo nano /etc/salt/proxy
+master: localhost
+id: R2
+
+sudo salt-proxy --proxyid=R2 -l debug 
+sudo salt-proxy --proxyid=R2 -d
+sudo salt-key -L
+sudo salt-key -a R2 -y
+
+sudo mkdir -p /srv/pillar 
+sudo nano /srv/pillar/r2_data.sls
+# Proxy details for R2 (The Jump Host)
+proxy:
+  proxytype: netmiko
+  host: 148.89.71.71
+  username: admin
+  password: admin
+  device_type: cisco_ios
+
+# Details for the device BEHIND R1
+relay:
+  target_ip: 10.99.99.2
+  target_vrf: mgmt
+  username: admin
+  password: admin
+
+
+sudo nano /srv/pillar/top.sls
+
+base:
+  'R2':
+- r2_data
+
+
+sudo mkdir -p /srv/salt 
+sudo nano /srv/salt/configure_r2.sls
+# 1. Configure Interfaces and Routes
+configure_interfaces_and_routes:
+  module.run:
+    - name: net.send_config
+    - config_commands:
+      - ip route 0.0.0.0 0.0.0.0 148.89.69.71
+      # Interface f0/0 (Link to DSW1)
+      - interface f0/0
+      - description Link_to_DSW1
+      - ip address 10.0.0.1 255.255.255.252
+      - ip nat inside
+      - no shutdown
+      # Interface f0/1 (Link to DSW2)
+      - interface f0/1
+      - description Link_to_DSW2
+      - ip address 10.0.0.5 255.255.255.252
+      - ip nat inside
+      - no shutdown
+      # Interface g2/0 (WAN)
+      - interface g2/0
+      - ip address 148.89.69.72 255.255.255.0
+      - ip nat outside
+      - no shutdown
+
+# 2. Configure OSPF
+configure_ospf:
+  module.run:
+    - name: net.send_config
+    - config_commands:
+      - router ospf 1
+      - network 10.0.0.0 0.0.0.3 area 0
+      - network 10.0.0.4 0.0.0.3 area 0
+      - default-information originate
+      - exit
+
+# 3. Configure NAT (ACL + Overload)
+configure_nat:
+  module.run:
+    - name: net.send_config
+    - config_commands:
+      # NAT ACL
+      - access-list 100 permit ip 192.168.1.0 0.0.0.255 any
+      # Apply NAT Overload
+      - ip nat inside source list 100 interface g2/0 overload
+
+# 4. Configure IPsec VPN (Phase 1, Phase 2, Crypto Map)
+configure_vpn:
+  module.run:
+    - name: net.send_config
+    - config_commands:
+      # IKE Phase 1
+      - crypto isakmp policy 10
+      - encryption aes 256
+      - hash sha256
+      - authentication pre-share
+      - group 14
+      - lifetime 86400
+      - exit
+      - crypto isakmp key Cisco123 address 148.89.69.71
+      # IKE Phase 2
+      - crypto ipsec transform-set MY_SET esp-aes-256 esp-sha-hmac
+      - mode tunnel
+      - exit
+      # VPN Traffic ACL
+      - ip access-list extended VPN_TRAFFIC
+      - permit ip 192.168.1.0 0.0.0.255 192.168.50.0 0.0.0.255
+      - exit
+      # Crypto Map
+      - crypto map MY_MAP 10 ipsec-isakmp
+      - set peer 148.89.69.71
+      - set transform-set MY_SET
+      - match address VPN_TRAFFIC
+      - exit
+      # Apply to WAN Interface
+      - interface g2/0
+      - crypto map MY_MAP
+

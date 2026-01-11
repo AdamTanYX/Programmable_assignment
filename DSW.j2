@@ -1,0 +1,61 @@
+enable
+configure terminal
+
+! --- 1. VLAN Configuration ---
+{% if vlans %}
+{% for vlan in vlans %}
+vlan {{ vlan.id }}
+ name {{ vlan.name }}
+ exit
+{% endfor %}
+{% endif %}
+
+! --- 2. Layer 2 Trunk Interfaces ---
+{% if trunk_interfaces %}
+interface range {{ trunk_interfaces }}
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ exit
+{% endif %}
+
+! --- 3. Routing Enable ---
+ip routing
+
+! --- 4. Routed Interfaces (Uplinks to R2) ---
+{% if routed_interfaces %}
+{% for iface in routed_interfaces %}
+interface {{ iface.name }}
+ no switchport
+ ip address {{ iface.ip }} {{ iface.mask }}
+ no shutdown
+ exit
+{% endfor %}
+{% endif %}
+
+! --- 5. SVIs (VLAN Interfaces) & HSRP ---
+{% if svis %}
+{% for svi in svis %}
+interface vlan {{ svi.id }}
+ ip address {{ svi.ip }} {{ svi.mask }}
+ {% if svi.hsrp %}
+ standby {{ svi.hsrp.group }} ip {{ svi.hsrp.virtual_ip }}
+ {% if svi.hsrp.priority %}
+ standby {{ svi.hsrp.group }} priority {{ svi.hsrp.priority }}
+ {% endif %}
+ {% if svi.hsrp.track_if %}
+ standby {{ svi.hsrp.group }} track {{ svi.hsrp.track_if }} {{ svi.hsrp.decrement }}
+ {% endif %}
+ {% endif %}
+ no shutdown
+ exit
+{% endfor %}
+{% endif %}
+
+! --- 6. OSPF Configuration ---
+{% if ospf %}
+router ospf {{ ospf.process_id }}
+ {% for net in ospf.networks %}
+ network {{ net.ip }} {{ net.wildcard }} area {{ net.area }}
+ {% endfor %}
+ exit
+{% endif %}

@@ -1,0 +1,135 @@
+enable
+conf t
+hostname R2
+
+! Enable VRF
+vrf definition mgmt
+ address-family ipv4
+ exit-address-family
+
+! Create Management VLAN
+vlan 99
+ name MANAGEMENT
+
+! SSH Configuration
+ip domain-name lab.local
+crypto key generate rsa modulus 2048
+username admin privilege 15 secret admin
+
+! Enable SSH and bind to Loopback
+ip ssh version 2
+ip ssh source-interface Loopback0
+line vty 0 4
+ transport input ssh
+ login local
+
+! Loopback for SSH Management
+interface Loopback0
+ vrf forwarding mgmt
+ ip address 10.99.99.1 255.255.255.255
+
+interface Loopback1
+ ip address 148.89.71.71 255.255.255.255
+ no sh 
+
+
+! Sub-interface facing DSW1
+interface FastEthernet0/0.99
+ encapsulation dot1Q 99
+ vrf forwarding mgmt
+ ip address 10.99.98.1 255.255.255.252
+
+! Sub-interface facing DSW2 (Redundancy)
+interface FastEthernet0/1.99
+ encapsulation dot1Q 99
+ vrf forwarding mgmt
+ ip address 10.99.98.5 255.255.255.252
+
+! Routing to reach Loopbacks (OSPF for VRF mgmt)
+router ospf 99 vrf mgmt
+ router-id 99.99.99.99
+ passive-interface default
+ no passive-interface f0/0.99
+ no passive-interface f0/1.99
+ network 192.168.0.0 0.0.0.255 area 0
+ network 10.99.98.0 0.0.0.3 area 0
+ network 10.99.98.4 0.0.0.3 area 0
+ network 10.99.99.1 0.0.0.0 area 0
+-------------------------------------
+
+
+
+ip route 0.0.0.0 0.0.0.0 148.89.69.71
+
+
+interface f0/0
+ description Link_to_DSW1
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+!
+interface f0/1
+ description Link_to_DSW2
+ ip address 10.0.0.5 255.255.255.252
+ no shutdown
+!
+! OSPF Config
+router ospf 1
+ network 10.0.0.0 0.0.0.3 area 0
+ network 10.0.0.4 0.0.0.3 area 0
+
+ default-information originate
+ exit
+
+
+! 1. Define the Outside Interface (WAN)
+int g2/0
+ip add 148.89.69.72 255.255.255.0
+ ip nat outside
+ no shutdown
+no sh 
+
+
+! 2. Define Inside Interfaces (facing LAN)
+interface f0/0
+ ip nat inside
+!
+interface f0/1
+ ip nat inside
+!
+! 3. Create Access List to identify LAN traffic
+access-list 100 permit ip 192.168.1.0 0.0.0.255 any
+!
+! 4. Apply NAT Overload (PAT)
+ip nat inside source list 100 interface g2/0 overload
+
+---------------------------------------------------------
+
+! 1. IKE Phase 1 (ISAKMP Policy)
+crypto isakmp policy 10
+ encryption aes 256
+ hash sha256
+ authentication pre-share
+ group 14
+ lifetime 86400
+!
+crypto isakmp key Cisco123 address 148.89.69.71
+!
+! 2. IKE Phase 2 (Transform Set)
+crypto ipsec transform-set MY_SET esp-aes-256 esp-sha-hmac
+ mode tunnel
+!
+! 3. Interesting Traffic ACL (VPN Traffic)
+! NOTE: Deny VPN traffic in NAT ACL if necessary, but usually specific VPN ACL is enough
+ip access-list extended VPN_TRAFFIC
+ permit ip 192.168.1.0 0.0.0.255 192.168.50.0 0.0.0.255
+ 
+
+! 4. Crypto Map
+crypto map MY_MAP 10 ipsec-isakmp
+ set peer 148.89.69.71
+ set transform-set MY_SET
+ match address VPN_TRAFFIC
+!
+! 5. Apply to WAN Interface
+interface g2/0
+ crypto map MY_MAP

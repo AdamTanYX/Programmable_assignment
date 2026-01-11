@@ -1,0 +1,44 @@
+ip vrf mgmt
+ip routing
+
+! Create Management VLAN
+vlan 99
+ name MANAGEMENT
+
+! SSH Configuration
+ip domain-name lab.local
+crypto key generate rsa modulus 2048
+username admin privilege 15 secret admin
+
+! Enable SSH and bind to Loopback
+ip ssh version 2
+ip ssh source-interface Loopback0
+line vty 0 4
+ transport input ssh
+ login local
+
+
+! Loopback0
+interface Loopback0
+ ip vrf forwarding mgmt
+ ip address 10.99.99.4 255.255.255.255
+
+! Management SVI
+interface Vlan99
+ ip vrf forwarding mgmt
+ ip address 192.168.0.4 255.255.255.0
+ no shut
+
+! Trunks to DSW and ESW4
+interface range f4/2 , f4/3
+ switchport mode trunk
+ switchport trunk allowed vlan add 99
+
+interface range f4/2.99
+
+
+
+! Routing (Access Layer)
+router ospf 99 vrf mgmt
+ network 192.168.0.0 0.0.0.255 area 0
+ network 10.99.99.4 0.0.0.0 area 0

@@ -1,0 +1,7 @@
+sudo mkdir /opt/proNet/
+sudo chown -R $USER:$USER /opt/proNet/venv
+sudo python3 -m venv venv
+source venv/bin/activate
+pip install pynetbox
+pip install jinja2
+pip install netmiko

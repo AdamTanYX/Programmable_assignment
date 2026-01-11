@@ -1,0 +1,68 @@
+!
+! --- 1. Interfaces Configuration ---
+{% for iface in interfaces %}
+interface {{ iface.name }}
+ description {{ iface.desc }}
+ ip address {{ iface.ip }} {{ iface.mask }}
+ {% if iface.nat_mode %}
+ ip nat {{ iface.nat_mode }}
+ {% endif %}
+ {% if iface.crypto_map %}
+ crypto map {{ iface.crypto_map }}
+ {% endif %}
+ no shutdown
+ exit
+!
+{% endfor %}
+
+! --- 2. Static Routing ---
+{% if routing.static_routes %}
+{% for route in routing.static_routes %}
+ip route {{ route.dest }} {{ route.mask }} {{ route.nexthop }}
+{% endfor %}
+{% endif %}
+
+!
+! --- 3. OSPF Configuration ---
+{% if routing.ospf %}
+router ospf {{ routing.ospf.process_id }}
+ {% if routing.ospf.default_originate %}
+ default-information originate
+ {% endif %}
+ {% for net in routing.ospf.networks %}
+ network {{ net.ip }} {{ net.wildcard }} area {{ net.area }}
+ {% endfor %}
+ exit
+{% endif %}
+
+! --- 4. NAT Configuration ---
+{% if nat %}
+access-list {{ nat.acl_id }} permit ip {{ nat.local_subnet }} {{ nat.local_wildcard }} any
+ip nat inside source list {{ nat.acl_id }} interface {{ nat.outside_int }} overload
+{% endif %}
+
+! --- 5. VPN / IPSec Configuration ---
+{% if vpn %}
+! Phase 1: ISAKMP Policy
+crypto isakmp policy {{ vpn.ike_policy }}
+ authentication pre-share
+ exit
+crypto isakmp key {{ vpn.preshared_key }} address {{ vpn.peer_ip }}
+
+! Phase 2: Transform Set
+crypto ipsec transform-set {{ vpn.transform_set }} esp-aes esp-sha-hmac
+ mode tunnel
+ exit
+
+! VPN ACL (Interesting Traffic)
+ip access-list extended {{ vpn.acl_name }}
+ permit ip {{ vpn.local_subnet }} {{ vpn.local_mask }} {{ vpn.remote_subnet }} {{ vpn.remote_mask }}
+ exit
+
+! Crypto Map
+crypto map {{ vpn.crypto_map }} 10 ipsec-isakmp
+ set peer {{ vpn.peer_ip }}
+ set transform-set {{ vpn.transform_set }}
+ match address {{ vpn.acl_name }}
+ exit
+{% endif %}
